@@ -15,4 +15,10 @@ soundfile>=0.12
 # --- Découpage ---
 scikit-learn>=1.3      # StratifiedGroupKFold
 
-# torch, transformers, open_clip, diffusers : ajoutés plus tard, à l'étape des embeddings
+# --- Embeddings CLIP et génération (extract_clip.py, generate.py) ---
+# Installer d'abord torch avec la version CUDA de la machine (voir https://pytorch.org)
+transformers>=4.40
+diffusers>=0.30
+accelerate>=0.30
+safetensors>=0.4
+numpy>=1.24

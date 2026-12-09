@@ -4,6 +4,10 @@ data/*
 !data/ids/
 !data/genre_map.csv
 
+# Sorties lourdes (vecteurs prédits, images générées) et journaux
+outputs/
+logs/
+
 # Secrets
 .env
 

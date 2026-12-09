@@ -104,7 +104,7 @@ On ne fait passer MERT et CLIP qu'**une seule fois** sur les données, puis on s
 | Idem avec **3 extraits** par titre en train (voir 3.6) | ≈ 0,9 Mo | ≈ 8 Go |
 | MERT-330M, moyenne sur le morceau entier (sous-question 3) | 25 × 1024 × 2 o ≈ 50 Ko | ≈ 0,5 Go |
 | MERT-95M, CLAP, descripteurs librosa (voir 4.2) | < 0,3 Mo | < 3 Go |
-| CLIP ViT-H/14 de la pochette | 1024 × 4 o = 4 Ko | ≈ 40 Mo |
+| CLIP ViT-H/14 de la pochette, float32 | 1024 × 4 o = 4 Ko | ≈ 40 Mo |
 
 Toutes les entrées de l'ablation doivent être extraites **avant** de supprimer l'audio : CLAP attend du 48 kHz, MERT du 24 kHz.
 
@@ -196,18 +196,32 @@ Une seule table, `data/singles.parquet`, une ligne par titre :
 `id, artist_id, album_id, titre, durée, année, licence, tags_bruts, genres, genre_principal, split, cover_hash, flags (texte, photo, IA), extraits (positions en secondes)`
 
 - Le split est **une colonne de cette table** : aucun script ne refait son propre découpage.
-- Les vecteurs sont stockés par encodeur et par ensemble, **toujours avec leur fichier d'identifiants** : `features/{encodeur}/{split}.npy` + `features/{encodeur}/{split}_ids.txt`. On peut ainsi changer d'entrée sans désaligner les paires.
+- **Clé de jointure : `album_id`.** Les pochettes (`data/covers/{album_id}.jpg`), les vecteurs CLIP et les images générées (`{album_id}_s{graine}.png`) sont indexés par album. Pour des singles, un album = un titre, mais toute jointure avec la table se fait sur `album_id`, jamais sur `id`.
 - Scripts numérotés, graine fixée : n'importe qui dans l'équipe peut reconstruire le dataset de zéro.
 
-### 3.9 Contrôles avant d'entraîner
+### 3.9 Formats des fichiers échangés
+
+Chaque fichier de vecteurs vient **avec ses identifiants**, dans le même ordre : on peut changer d'entrée sans désaligner les paires.
+
+| Fichier | Écrit par | Format | Lu par |
+|---|---|---|---|
+| `data/features/clip_covers.npz` | `src/features/extract_clip.py` | `ids` (N,), `embeds` (N, 1024) float32 **bruts, non normalisés**, `sha1` (N,). Un seul fichier pour toutes les pochettes, **sans découpage** : le split vient de `singles.parquet` ou de `data/ids/`. Lecture : `load()` → `{album_id: vecteur}` | traducteur (cibles), `generate.py --clip_npz` (test oracle), `fake_preds.py` |
+| `data/features/{encodeur}/{split}.npy` + `{split}_ids.txt` | `extract_mert.py`, `extract_clap.py`… | un tableau par ensemble, une ligne par identifiant | traducteur (entrées) |
+| **`outputs/{exp}/{split}.npy` + `{split}_ids.txt`** | **traducteur** (`train.py`), `fake_preds.py` | (N, 1024) float32, vecteurs CLIP **prédits, à la même échelle que `embeds`** (non normalisés), identifiants = `album_id` | `generate.py --exp_dir`, `eval/` |
+| `outputs/{exp}/images/{album_id}_s{graine}.png` + `generation.json` | `generate.py` | une image par vecteur et par graine ; réglages et images signalées NSFW | `eval/`, slides |
+
+Le format des **prédictions du traducteur** est celui qui relie les deux moitiés du projet : ne pas en changer sans prévenir.
+
+### 3.10 Contrôles avant d'entraîner
 
 - [ ] Entonnoir de filtrage chiffré à chaque étape.
 - [ ] 50 paires tirées au hasard : écouter le son, regarder la pochette.
 - [ ] Aucun artiste commun entre train, val et test.
 - [ ] Distribution des genres comparable dans les trois ensembles.
 - [ ] Même nombre de lignes dans chaque `.npy` et chaque `_ids.txt`.
+- [ ] Chaque `album_id` du split a son vecteur dans `clip_covers.npz`.
 
-### 3.10 Statistiques à présenter
+### 3.11 Statistiques à présenter
 
 - Nombre de paires et d'artistes à chaque étape du filtrage (entonnoir).
 - Distribution des genres, des licences, des années et des durées.
@@ -216,7 +230,7 @@ Une seule table, `data/singles.parquet`, une ligne par titre :
 - UMAP des vecteurs MERT, coloré par genre.
 - Corrélation entre la similarité des sons et la similarité des pochettes.
 
-### 3.11 Droits
+### 3.12 Droits
 
 - 78 % des morceaux sont sous licence CC BY-NC-ND, et la licence des pochettes n'est pas précisée.
 - Les conditions de l'API Jamendo limitent la mise en cache et l'accès hors ligne.
@@ -294,7 +308,7 @@ cover-from-sound/
 │   ├── genre_map.csv        # tags Jamendo → macro-genres
 │   ├── singles.parquet      # table de référence (3.8)
 │   ├── ids/                 # train.txt, val.txt, test.txt, human_eval.txt
-│   └── features/            # {mert330,mert95,clap,librosa,genre,clip}/{split}.npy + {split}_ids.txt
+│   └── features/            # clip_covers.npz + {mert330,mert95,clap,librosa,genre}/{split}.npy + {split}_ids.txt
 ├── src/
 │   ├── dataset/
 │   │   ├── 01_filter_singles.py # JamendoMaxCaps → liste de singles
@@ -307,10 +321,12 @@ cover-from-sound/
 │   │   ├── extract_mert.py      # 330M et 95M, par fenêtre + morceau entier
 │   │   ├── extract_clap.py
 │   │   ├── extract_librosa.py
-│   │   └── extract_clip.py
+│   │   └── extract_clip.py      # pochettes → clip_covers.npz (encodeur d'IP-Adapter, float32)
 │   ├── model/translator.py
-│   ├── train.py
-│   ├── generate.py              # vecteur → IP-Adapter + SD1.5
+│   ├── train.py                 # écrit outputs/{exp}/{split}.npy + {split}_ids.txt
+│   ├── generation/
+│   │   ├── generate.py          # vecteur → IP-Adapter + SD1.5 → images
+│   │   └── fake_preds.py        # fausses prédictions pour tester la génération
 │   └── eval/
 │       ├── retrieval.py
 │       └── image_metrics.py
@@ -329,7 +345,7 @@ Soutenance le **mercredi 13 janvier 2027** à 14 h. Les dates de séances sont �
 | Semaine | Objectif | Livrable |
 |---|---|---|
 | **9 → 15 déc.** | Filtrer JamendoMaxCaps. **Pilote de 500 paires.** Écrire à Jamendo. Chaîne complète sur le pilote : MERT → traducteur → SD. | Une première pochette générée, même mauvaise |
-| **16 → 22 déc.** | Dataset complet, genres, nettoyage et split par artiste. Contrôles de la section 3.9. Pré-calcul de **toutes** les entrées (MERT 330M et 95M, CLAP, librosa, genre) et de CLIP, avant de supprimer l'audio. Notebook de statistiques. | Partie « données » de la soutenance |
+| **16 → 22 déc.** | Dataset complet, genres, nettoyage et split par artiste. Contrôles de la section 3.10. Pré-calcul de **toutes** les entrées (MERT 330M et 95M, CLAP, librosa, genre) et de CLIP, avant de supprimer l'audio. Notebook de statistiques. | Partie « données » de la soutenance |
 | **23 déc. → 5 jan.** | Entraînement du traducteur. Baselines. Comparaison des entrées, puis ablations internes à MERT (couches, fenêtres, augmentation). 3 graines par configuration. | Tableau des résultats |
 | **6 → 12 jan.** | Génération des démos, test humain, figures, slides, répétition. Extension (prior) seulement si tout le reste est prêt. | Slides et exemples audio + image |
 | **13 jan.** | Soutenance | — |
@@ -367,7 +383,7 @@ Soutenance le **mercredi 13 janvier 2027** à 14 h. Les dates de séances sont �
 - [ ] Faire valider le sujet par l'enseignant : la sortie est une image, et le dataset est construit par nos soins.
 - [ ] Proportion de titres sans tag de genre, et liste définitive des macro-genres.
 - [ ] Garder l'audio après extraction (nécessaire pour MERT affiné), ou le supprimer pour gagner de la place.
-- [ ] Si Jamendo refuse : passer à l'audio de MTG-Jamendo (3.11) ?
+- [ ] Si Jamendo refuse : passer à l'audio de MTG-Jamendo (3.12) ?
 
 ---
 
