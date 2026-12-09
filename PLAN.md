@@ -100,8 +100,13 @@ On ne fait passer MERT et CLIP qu'**une seule fois** sur les données, puis on s
 
 | Donnée | Taille par paire | Pour 10 000 paires |
 |---|---|---|
-| MERT-330M, moyenne par fenêtre de 5 s et par couche, fp16 | 6 × 25 × 1024 × 2 o ≈ 0,3 Mo | ≈ 3 Go |
+| MERT-330M, moyenne par fenêtre de 5 s et par couche, fp16, **1 extrait** | 6 × 25 × 1024 × 2 o ≈ 0,3 Mo | ≈ 3 Go |
+| Idem avec **3 extraits** par titre en train (voir 3.6) | ≈ 0,9 Mo | ≈ 8 Go |
+| MERT-330M, moyenne sur le morceau entier (sous-question 3) | 25 × 1024 × 2 o ≈ 50 Ko | ≈ 0,5 Go |
+| MERT-95M, CLAP, descripteurs librosa (voir 4.2) | < 0,3 Mo | < 3 Go |
 | CLIP ViT-H/14 de la pochette | 1024 × 4 o = 4 Ko | ≈ 40 Mo |
+
+Toutes les entrées de l'ablation doivent être extraites **avant** de supprimer l'audio : CLAP attend du 48 kHz, MERT du 24 kHz.
 
 L'entraînement du traducteur se fait ensuite sur ces fichiers : quelques minutes par expérience sur GPU. Stable Diffusion ne sert qu'à l'évaluation et aux démos.
 
@@ -109,6 +114,7 @@ L'entraînement du traducteur se fait ensuite sur ces fichiers : quelques minute
 
 1. **Prior de diffusion** dans l'espace CLIP, à la place du MLP final. Il évite de prédire une « pochette moyenne » et permet plusieurs pochettes pour un même morceau.
 2. **Affinage par la perte de diffusion** : propager le gradient à travers Stable Diffusion gelé jusqu'au traducteur. Plus lourd en mémoire.
+3. **MERT affiné contre les pochettes** : dégeler les dernières couches de MERT et les entraîner avec le traducteur, avec la même perte. MERT apprend alors à écouter ce qui compte pour une pochette. Ça casse le pré-calcul : l'audio repasse dans MERT à chaque batch, il faut donc **garder l'audio** et un GPU de 48 Go. Risque de surapprentissage élevé avec quelques milliers de paires : n'affiner que 2 à 4 couches, et surveiller la validation.
 
 ---
 
@@ -128,19 +134,80 @@ Le but est d'avoir une pochette pour un seul morceau. On garde un titre si :
 
 **Estimation** sur 8 fichiers de 2015 à 2023 (il y en a 1 170 au total) : 1 013 titres retenus pour 344 artistes. La plupart des sorties à un titre datent d'après 2015. L'objectif est de **5 000 à 10 000 paires** après nettoyage, à confirmer sur l'ensemble des métadonnées.
 
+4. durée ≥ 45 s, pour pouvoir prendre 30 s sans l'intro (voir 3.6).
+
 ### 3.3 Nettoyage
 
+**Métadonnées**
 - Dédoublonner par `id` : environ 70 % des lignes sont répétées d'un fichier à l'autre.
 - Plafonner à 5 titres par artiste, pour éviter que quelques producteurs de musique d'illustration dominent.
-- Retirer les pochettes identiques ou quasi identiques (hachage perceptuel).
-- Retirer les images NSFW (classifieur), et si possible les images par défaut ou générées par IA.
 - Vérifier sur un échantillon, via l'API Jamendo, que l'album n'a vraiment qu'un titre. JamendoMaxCaps ne contient que les titres instrumentaux, et peut donc cacher des titres chantés.
 
-### 3.4 Découpage
+**Pochettes**
 
-80 % / 10 % / 10 %, **séparé par artiste** : aucun artiste du test n'apparaît à l'entraînement. Sinon, le modèle reconnaît l'artiste au lieu d'écouter la musique.
+| Problème | Détection | Action |
+|---|---|---|
+| Pochette par défaut de Jamendo | Hachage perceptuel : les hachages les plus fréquents du dataset | Supprimer |
+| Pochettes identiques ou quasi identiques | Distance entre hachages perceptuels | Garder une seule paire |
+| Image trop petite ou non carrée | Taille du fichier téléchargé | Supprimer sous 300 px ; recadrer au centre sinon |
+| Image NSFW | Classifieur | Supprimer |
+| Pochette faite uniquement de texte, photo de l'artiste, image générée par IA | Score CLIP zéro-shot | **Signaler** dans la table, sans supprimer. On décide après avoir vu les proportions |
 
-### 3.5 Statistiques à présenter
+Regarder à la main une centaine de pochettes tirées au hasard, avant et après nettoyage.
+
+### 3.4 Genres
+
+Ils servent à trois choses : la baseline « genre seul », l'entrée « genre » de l'ablation (4.2), et l'équilibre des genres entre train, val et test.
+
+- **Source** : les tags de genre de JamendoMaxCaps.
+- **Regroupement** en 10 à 15 macro-genres (electronic, ambient, rock, hip-hop, classical, soundtrack…) via une table de correspondance versionnée, `data/genre_map.csv`. Les tags bruts sont trop nombreux et trop rares pour être utilisés tels quels.
+- Un titre peut avoir **plusieurs genres** : l'entrée de l'ablation est donc un vecteur **multi-hot** (une case à 1 par genre présent).
+- **Genre principal** : le premier tag, après regroupement. Il sert au découpage stratifié et au prompt de la baseline texte.
+- **Titres sans genre** : à compter. S'ils font moins de 10 % des données, les retirer ; sinon, classe « unknown ».
+
+### 3.5 Pochettes
+
+- Téléchargées en 600×600, en JPEG.
+- Pour CLIP : prétraitement standard d'OpenCLIP (224×224).
+- Pour le KID et les figures : recadrage au centre en 512×512, la taille des images générées.
+
+### 3.6 Extraits audio
+
+Un titre dure plusieurs minutes, mais le traducteur ne voit que 30 s (6 fenêtres de 5 s). Il faut donc choisir **quels** 30 s.
+
+- **Prétraitement** : passage en mono, rééchantillonnage en 24 kHz pour MERT et en 48 kHz pour CLAP.
+- **On évite l'intro** : les extraits sont pris entre 10 % et 90 % de la durée. Les intros et les fins sont souvent calmes et peu représentatives du morceau.
+- **En entraînement : 3 extraits de 30 s par titre**, à des positions différentes. À chaque époque, on tire un des trois au hasard. Le traducteur entend un son un peu différent, mais doit toujours prédire **la même pochette**. C'est de l'augmentation de données gratuite : le modèle apprend ce qui est commun au morceau entier, au lieu d'apprendre par cœur un passage précis.
+- **En validation et en test : un seul extrait fixe**, centré sur le milieu du morceau, pour que les résultats soient reproductibles.
+- **Pour la sous-question 3** (« faut-il écouter tout le morceau ? ») : on stocke aussi la moyenne de MERT sur le morceau entier, 25 × 1024 par titre.
+
+### 3.7 Découpage
+
+- 80 % / 10 % / 10 %, **séparé par artiste** : aucun artiste du test n'apparaît à l'entraînement. Sinon, le modèle reconnaît l'artiste au lieu d'écouter la musique.
+- **Stratifié par genre principal** (`StratifiedGroupKFold`, groupes = artistes), pour que les trois ensembles aient la même distribution de genres.
+- **Vérification automatique** : l'intersection des artistes entre les ensembles est vide.
+- **La validation** sert à régler τ, λ et l'arrêt anticipé. **Le test** est figé (`data/ids/test.txt` dans le dépôt) et n'est plus regardé avant les résultats finaux.
+- **Sous-ensemble du test humain** : 40 à 50 titres du test, équilibrés par genre, choisis **avant** de voir les générations, pour ne pas sélectionner les plus beaux exemples.
+
+### 3.8 Table de référence et reproductibilité
+
+Une seule table, `data/singles.parquet`, une ligne par titre :
+
+`id, artist_id, album_id, titre, durée, année, licence, tags_bruts, genres, genre_principal, split, cover_hash, flags (texte, photo, IA), extraits (positions en secondes)`
+
+- Le split est **une colonne de cette table** : aucun script ne refait son propre découpage.
+- Les vecteurs sont stockés par encodeur et par ensemble, **toujours avec leur fichier d'identifiants** : `features/{encodeur}/{split}.npy` + `features/{encodeur}/{split}_ids.txt`. On peut ainsi changer d'entrée sans désaligner les paires.
+- Scripts numérotés, graine fixée : n'importe qui dans l'équipe peut reconstruire le dataset de zéro.
+
+### 3.9 Contrôles avant d'entraîner
+
+- [ ] Entonnoir de filtrage chiffré à chaque étape.
+- [ ] 50 paires tirées au hasard : écouter le son, regarder la pochette.
+- [ ] Aucun artiste commun entre train, val et test.
+- [ ] Distribution des genres comparable dans les trois ensembles.
+- [ ] Même nombre de lignes dans chaque `.npy` et chaque `_ids.txt`.
+
+### 3.10 Statistiques à présenter
 
 - Nombre de paires et d'artistes à chaque étape du filtrage (entonnoir).
 - Distribution des genres, des licences, des années et des durées.
@@ -149,12 +216,13 @@ Le but est d'avoir une pochette pour un seul morceau. On garde un titre si :
 - UMAP des vecteurs MERT, coloré par genre.
 - Corrélation entre la similarité des sons et la similarité des pochettes.
 
-### 3.6 Droits
+### 3.11 Droits
 
 - 78 % des morceaux sont sous licence CC BY-NC-ND, et la licence des pochettes n'est pas précisée.
 - Les conditions de l'API Jamendo limitent la mise en cache et l'accès hors ligne.
 - Le dépôt **ne contient ni audio ni pochettes** : seulement le code, les identifiants Jamendo et les vecteurs calculés.
 - **À faire** : demander l'accord de Jamendo avant de télécharger en masse.
+- **Solution de repli** : l'audio de [MTG-Jamendo](https://github.com/MTG/mtg-jamendo-dataset) (55 000 titres, chantés ou non) est distribué par le MTG pour la recherche, avec un script de téléchargement. Seules les pochettes resteraient à récupérer via l'API, ce qui est beaucoup plus léger. Mais ce sont surtout des titres d'albums, pas des singles : utile pour le pré-entraînement prévu dans les risques (section 7).
 
 ---
 
@@ -169,12 +237,38 @@ Le but est d'avoir une pochette pour un seul morceau. On garde un titre si :
 | **Genre seul** : prompt texte « album cover, {genre} » dans Stable Diffusion | L'apport de l'audio au-delà du genre. **C'est la baseline principale.** |
 | Plus proche voisin : la pochette du train dont le son MERT est le plus proche | Récupérer une pochette au lieu d'en générer une |
 
-### 4.2 Ablations
+### 4.2 Entrées testées et ablations
 
-- MERT-330M, MERT-95M ou CLAP (`laion/larger_clap_music`), avec le même traducteur.
-- Une seule couche de MERT ou toutes les couches pondérées.
-- Une fenêtre de 5 s ou les 30 s.
+**Principe** : on garde toute la chaîne identique (split, cibles CLIP, perte, générateur, métriques) et on ne change que **la représentation de la musique** donnée au traducteur. Toute différence de résultat vient alors de cette entrée.
+
+#### Entrées comparées, de la plus pauvre à la plus riche
+
+| Entrée | Ce que c'est | Taille | Adaptation du traducteur | Question |
+|---|---|---|---|---|
+| **Genre** | Pas d'audio : vecteur multi-hot des macro-genres (3.4) | 10 à 15 | Pas de fenêtres : on garde seulement le MLP final | Le genre suffit-il, avec exactement la même chaîne ? |
+| **Descripteurs librosa** | Par fenêtre de 5 s : tempo, énergie (RMS), centroïde et contraste spectral, chroma, 13 MFCC moyens | ≈ 40 par fenêtre | La moyenne des couches est remplacée par une projection linéaire | Des mesures faites à la main suffisent-elles ? Proche de l'approche de Marien et al. 2022 |
+| **CLAP** `laion/larger_clap_music`, encodeur audio seul | Encodeur entraîné face à des descriptions textuelles | 512 par fenêtre | Idem librosa | Une représentation organisée par le texte est-elle utile ? Teste l'objection de l'enseignant |
+| **MERT-95M** | MERT, version légère | 13 couches × 768 par fenêtre | Aucune | La taille de l'encodeur compte-t-elle ? |
+| **MERT-330M** | Entrée de référence | 25 couches × 1024 par fenêtre | Aucune | — |
+
+Deux comparaisons « genre » coexistent, et ne répondent pas à la même question :
+- la **baseline texte** (4.1), « album cover, {genre} » dans Stable Diffusion, compare à la solution la plus simple qu'on puisse imaginer ;
+- l'**entrée genre** passe par le même traducteur et la même perte que MERT : elle isole l'apport de l'audio, toutes choses égales par ailleurs.
+
+#### Ablations internes à MERT-330M
+
+- Une seule couche (chaque couche testée séparément) ou toutes les couches pondérées.
+- Une fenêtre de 5 s, les 30 s, ou la moyenne sur le morceau entier (3.6).
+- Avec ou sans les 3 extraits d'augmentation en entraînement.
 - Courbe d'apprentissage avec 1 000, 2 500, 5 000 et 10 000 paires.
+
+En extension seulement : MERT affiné (2.5, point 3), comme ligne supplémentaire du tableau.
+
+#### Règles pour que la comparaison soit valable
+
+- Même perte (InfoNCE + MSE) pour **toutes** les entrées. Sinon, deux choses changent à la fois et on ne sait plus laquelle explique la différence.
+- Même budget de réglage des hyperparamètres pour chaque entrée, sur la validation.
+- **3 graines par configuration**, résultats donnés en moyenne ± écart-type. Avec quelques milliers de paires, la variance d'un entraînement à l'autre peut être du même ordre que l'écart entre deux entrées.
 
 ### 4.3 Métriques
 
@@ -196,16 +290,23 @@ Le test humain se fait avec les camarades, une vingtaine de personnes, et peut a
 cover-from-sound/
 ├── PLAN.md
 ├── README.md
-├── data/                    # ignoré par git, sauf les listes d'identifiants
-│   ├── ids/                 # train.txt, val.txt, test.txt
-│   └── features/            # mert/*.npy, clip/*.npy
+├── data/                    # ignoré par git, sauf ids/ et genre_map.csv
+│   ├── genre_map.csv        # tags Jamendo → macro-genres
+│   ├── singles.parquet      # table de référence (3.8)
+│   ├── ids/                 # train.txt, val.txt, test.txt, human_eval.txt
+│   └── features/            # {mert330,mert95,clap,librosa,genre,clip}/{split}.npy + {split}_ids.txt
 ├── src/
 │   ├── dataset/
-│   │   ├── filter_singles.py    # JamendoMaxCaps → liste de singles
-│   │   ├── download.py          # audio + pochette, lent, avec reprise
-│   │   └── clean.py             # doublons, NSFW, plafond par artiste
+│   │   ├── 01_filter_singles.py # JamendoMaxCaps → liste de singles
+│   │   ├── 02_download.py       # audio + pochette, lent, avec reprise
+│   │   ├── 03_clean.py          # doublons, placeholders, NSFW, plafond par artiste, flags
+│   │   ├── 04_genres.py         # regroupement en macro-genres, multi-hot
+│   │   ├── 05_split.py          # split par artiste stratifié par genre + vérifications
+│   │   └── 06_segments.py       # choix des extraits de 30 s, rééchantillonnage
 │   ├── features/
-│   │   ├── extract_mert.py
+│   │   ├── extract_mert.py      # 330M et 95M, par fenêtre + morceau entier
+│   │   ├── extract_clap.py
+│   │   ├── extract_librosa.py
 │   │   └── extract_clip.py
 │   ├── model/translator.py
 │   ├── train.py
@@ -228,8 +329,8 @@ Soutenance le **mercredi 13 janvier 2027** à 14 h. Les dates de séances sont �
 | Semaine | Objectif | Livrable |
 |---|---|---|
 | **9 → 15 déc.** | Filtrer JamendoMaxCaps. **Pilote de 500 paires.** Écrire à Jamendo. Chaîne complète sur le pilote : MERT → traducteur → SD. | Une première pochette générée, même mauvaise |
-| **16 → 22 déc.** | Dataset complet, nettoyage et split par artiste. Pré-calcul MERT et CLIP. Notebook de statistiques. | Partie « données » de la soutenance |
-| **23 déc. → 5 jan.** | Entraînement du traducteur. Baselines. Ablations MERT / CLAP / couches / fenêtres. | Tableau des résultats |
+| **16 → 22 déc.** | Dataset complet, genres, nettoyage et split par artiste. Contrôles de la section 3.9. Pré-calcul de **toutes** les entrées (MERT 330M et 95M, CLAP, librosa, genre) et de CLIP, avant de supprimer l'audio. Notebook de statistiques. | Partie « données » de la soutenance |
+| **23 déc. → 5 jan.** | Entraînement du traducteur. Baselines. Comparaison des entrées, puis ablations internes à MERT (couches, fenêtres, augmentation). 3 graines par configuration. | Tableau des résultats |
 | **6 → 12 jan.** | Génération des démos, test humain, figures, slides, répétition. Extension (prior) seulement si tout le reste est prêt. | Slides et exemples audio + image |
 | **13 jan.** | Soutenance | — |
 
@@ -264,6 +365,9 @@ Soutenance le **mercredi 13 janvier 2027** à 14 h. Les dates de séances sont �
 - [ ] MERT-95M d'abord pour itérer vite, ou directement 330M ?
 - [ ] Machine GPU utilisée et place disque disponible (environ 25 Go pour 10 000 paires audio, ou bien supprimer l'audio après extraction).
 - [ ] Faire valider le sujet par l'enseignant : la sortie est une image, et le dataset est construit par nos soins.
+- [ ] Proportion de titres sans tag de genre, et liste définitive des macro-genres.
+- [ ] Garder l'audio après extraction (nécessaire pour MERT affiné), ou le supprimer pour gagner de la place.
+- [ ] Si Jamendo refuse : passer à l'audio de MTG-Jamendo (3.11) ?
 
 ---
 
