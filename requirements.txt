@@ -1,0 +1,18 @@
+# --- Étapes 1 à 5 : métadonnées ---
+pandas>=2.0
+pyarrow>=14.0          # lecture/écriture des fichiers .parquet
+huggingface_hub>=0.20  # téléchargement des métadonnées JamendoMaxCaps
+tqdm>=4.66             # barres de progression
+python-dotenv>=1.0     # lecture de la clé Jamendo dans .env
+
+# --- Étapes 6 à 9 : pochettes et audio ---
+requests>=2.31
+Pillow>=10.0
+imagehash>=4.3         # hachage perceptuel des pochettes
+librosa>=0.10
+soundfile>=0.12
+
+# --- Découpage ---
+scikit-learn>=1.3      # StratifiedGroupKFold
+
+# torch, transformers, open_clip, diffusers : ajoutés plus tard, à l'étape des embeddings

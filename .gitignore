@@ -1,0 +1,14 @@
+# Données : jamais sur GitHub (volume + droits Jamendo)
+data/*
+# ... sauf ce qui est léger et nécessaire pour reproduire le dataset
+!data/ids/
+!data/genre_map.csv
+
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
