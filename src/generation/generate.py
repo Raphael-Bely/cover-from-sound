@@ -83,6 +83,10 @@ def read_ids(path: Path) -> list[str]:
 def load_oracle(args):
     """Vrais vecteurs CLIP, lus avec la fonction load() de src/features/extract_clip.py."""
     import numpy as np
+    if not args.clip_npz.exists():
+        sys.exit(f"{args.clip_npz} introuvable. data/ n'est pas dans git : lancez d'abord\n"
+                 f"  python src/features/extract_clip.py --covers data/covers --out {args.clip_npz}\n"
+                 f"ou copiez ce fichier depuis la machine où il a été calculé.")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "features"))
     from extract_clip import load  # {album_id: vecteur (1024,)}
 

@@ -51,6 +51,8 @@ def parse_args():
 
 def load_table(path: Path) -> dict[str, np.ndarray]:
     """Même résultat que load() de src/features/extract_clip.py : {album_id: vecteur (1024,)}."""
+    if not path.exists():
+        raise SystemExit(f"{path} introuvable : lancez d'abord src/features/extract_clip.py (data/ n'est pas dans git)")
     with np.load(path) as data:
         return dict(zip(data["ids"].tolist(), data["embeds"].astype(np.float32)))
 
