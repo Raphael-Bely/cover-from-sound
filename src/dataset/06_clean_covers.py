@@ -9,7 +9,7 @@ Entrées : data/metadata/singles.parquet, download_log.csv, cover_hashes.parquet
 Sorties : data/metadata/covers_clean.parquet  (album_id, cover_std, unie, doublon_retire, garde)
           data/reports/most_uniform.png       les 24 pochettes les plus unies, pour vérifier le seuil
 
-Usage :  python src/dataset/06_clean_covers.py [--std_min 8]
+Usage :  python src/dataset/06_clean_covers.py [--std_min 1.5]
 """
 import argparse
 import os
@@ -30,7 +30,7 @@ OUT = os.path.join(META, "covers_clean.parquet")
 SEED = 42
 
 p = argparse.ArgumentParser()
-p.add_argument("--std_min", type=float, default=8.0,
+p.add_argument("--std_min", type=float, default=1.5,
                help="écart-type des pixels (0-255) en dessous duquel une pochette est jugée unie")
 args = p.parse_args()
 
