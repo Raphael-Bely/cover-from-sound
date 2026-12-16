@@ -166,10 +166,41 @@ def embed_windows(wav: np.ndarray, processor, model, args) -> np.ndarray:
             batch = list(windows[k : k + args.batch_size])
             inputs = processor(batch, sampling_rate=SR, return_tensors="pt")
             x = inputs["input_values"].to(args.device, dtype)
-            hidden = model(input_values=x, output_hidden_states=True).hidden_states  # couches × (B, T, dim)
-            h = torch.stack(hidden, dim=1).float().mean(dim=2)                      # (B, couches, dim)
+            hidden = hidden_states(model, x)                      # couches × (B, T, dim)
+            h = torch.stack(hidden, dim=1).float().mean(dim=2)    # (B, couches, dim)
             out.append(h.cpu().numpy())
     return np.concatenate(out)
+
+
+def hidden_states(model, x) -> tuple:
+    """Les 1 + L états cachés de MERT, comme `output_hidden_states=True` en transformers 4.x.
+
+    Le code de MERT sur le Hub demande ces états à l'encodeur HuBERT de transformers, qui les
+    ignore dans les versions récentes (hidden_states = None). On les relève donc avec des hooks :
+      état 0      = entrée de la 1re couche du Transformer ;
+      états 1..L-1 = sorties des couches 1..L-1 ;
+      état L      = sortie finale du modèle (après la normalisation finale pour MERT-330M).
+    Même définition que transformers 4.x, quelle que soit la version installée.
+    """
+    layers = model.encoder.layers
+    captured = {}
+
+    def before_first(module, args, kwargs):
+        captured["input"] = args[0] if args else kwargs["hidden_states"]
+
+    def after(k):
+        def hook(module, args, output):
+            captured[k] = output[0] if isinstance(output, tuple) else output
+        return hook
+
+    handles = [layers[0].register_forward_pre_hook(before_first, with_kwargs=True)]
+    handles += [layer.register_forward_hook(after(k)) for k, layer in enumerate(layers[:-1])]
+    try:
+        last = model(input_values=x).last_hidden_state
+    finally:
+        for h in handles:
+            h.remove()
+    return (captured["input"], *(captured[k] for k in range(len(layers) - 1)), last)
 
 
 def main():
@@ -186,9 +217,11 @@ def main():
                          f"(src/dataset/04_download.py) ou copiez-le sur cette machine.")
     files = list_audio(args.audio, args.ids)
     todo = [i for i in files if args.overwrite or not (out_dir / f"{i}.npz").exists()]
+    n_done, n_missing = len(files) - len(todo), len(todo)
     if args.limit is not None:
         todo = todo[: args.limit]
-    print(f"{len(files)} fichiers audio, {len(files) - len(todo)} déjà traités, {len(todo)} à calculer -> {out_dir}")
+    print(f"{len(files)} fichiers audio, {n_done} déjà traités, {n_missing} restants, "
+          f"{len(todo)} calculés maintenant -> {out_dir}")
     if not todo:
         return
 
