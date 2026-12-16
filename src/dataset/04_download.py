@@ -78,24 +78,40 @@ def cover_url(url, size):
     return urlunparse(u._replace(query=urlencode(q)))
 
 
-def fetch(session, url, path, expected):
-    """Télécharge url vers path (via un .part). Réessaie 3 fois en cas d'erreur serveur."""
+def is_mp3(path):
+    """Vrai si le fichier commence comme un mp3 : balise ID3, ou directement une trame audio."""
+    with open(path, "rb") as f:
+        head = f.read(3)
+    return head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0)
+
+
+def fetch(session, url, path, kind):
+    """Télécharge url vers path (via un .part). Réessaie 3 fois en cas d'erreur serveur.
+
+    Le serveur audio de Jamendo annonce ses mp3 comme `text/html` : on ne se fie donc pas
+    au type annoncé, mais au contenu réel (en-tête du fichier pour l'audio, Pillow pour l'image).
+    """
+    part = path + ".part"
     for attempt in range(4):
         try:
             r = session.get(url, timeout=60, stream=True)
             if r.status_code in (429, 500, 502, 503, 504):
                 raise requests.HTTPError(f"HTTP {r.status_code}")
             r.raise_for_status()
-            ctype = r.headers.get("Content-Type", "")
-            if not any(e in ctype for e in expected):
-                raise ValueError(f"type reçu : {ctype or 'inconnu'}")
-            with open(path + ".part", "wb") as f:
+            with open(part, "wb") as f:
                 for chunk in r.iter_content(1 << 16):
                     f.write(chunk)
-            os.replace(path + ".part", path)
+            if kind == "audio" and not is_mp3(part):
+                raise ValueError(f"pas un mp3 (type annoncé : {r.headers.get('Content-Type')})")
+            if kind == "image":
+                with Image.open(part) as im:
+                    im.verify()
+            os.replace(part, path)
             return
-        except (requests.RequestException, ValueError) as e:
-            if attempt == 3 or isinstance(e, ValueError):
+        except (requests.RequestException, ValueError, OSError) as e:
+            if os.path.exists(part):
+                os.remove(part)
+            if attempt == 3 or not isinstance(e, requests.RequestException):
                 raise
             time.sleep(5 * 2 ** attempt)   # 5 s, 10 s, 20 s
 
@@ -110,7 +126,7 @@ def process(row):
     audio = os.path.join(AUDIO, f"{row.album_id}.mp3")
     try:
         if not os.path.exists(cover):
-            fetch(session, cover_url(row.album_image, args.cover_size), cover, ["image"])
+            fetch(session, cover_url(row.album_image, args.cover_size), cover, "image")
             time.sleep(args.pause)
         with Image.open(cover) as im:
             res.update(cover_w=im.width, cover_h=im.height)
@@ -120,8 +136,7 @@ def process(row):
                    cover_sha1=hashlib.sha1(data).hexdigest())
 
         if not os.path.exists(audio):
-            # Certains serveurs envoient l'audio comme fichier binaire générique (octet-stream)
-            fetch(session, row.audiodownload, audio, ["audio", "octet-stream"])
+            fetch(session, row.audiodownload, audio, "audio")
             time.sleep(args.pause)
         res.update(audio_ok=True, audio_mb=round(os.path.getsize(audio) / 1e6, 2))
     except Exception as e:
