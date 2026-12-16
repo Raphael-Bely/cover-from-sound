@@ -52,7 +52,9 @@ def parse_args():
     p.add_argument("--out_dir", type=Path, default=None, help="Par défaut : {exp_dir}/images")
     p.add_argument("--limit", type=int, default=None, help="Ne génère que les N premiers identifiants.")
     p.add_argument("--seeds", type=int, nargs="+", default=[0], help="Plusieurs graines = plusieurs variantes.")
-    p.add_argument("--batch_size", type=int, default=8)
+    p.add_argument("--batch_size", type=int, default=1,
+                   help="Images générées ensemble. Garder 1 avec IP-Adapter : sur DeepEIRB (diffusers 0.43, "
+                        "torch 2.15) un lot > 1 mélange les vecteurs entre images (voir scripts/debug_ip_adapter.py).")
     # Réglages de génération, à fixer grâce au test oracle puis à garder identiques partout.
     p.add_argument("--ip_scale", type=float, default=0.8, help="Poids de l'image (IP-Adapter) face au texte.")
     p.add_argument("--prompt", default="album cover art",
@@ -167,6 +169,9 @@ def main():
     if not jobs:
         return
 
+    if args.batch_size > 1 and not args.no_ip:
+        print(f"ATTENTION : --batch_size {args.batch_size} avec IP-Adapter. Vérifiez avec scripts/debug_ip_adapter.py "
+              "que les images d'un lot ne se mélangent pas (colonne C).")
     pipe = build_pipeline(args)
     nsfw = []
     for start in tqdm(range(0, len(jobs), args.batch_size), desc="génération"):
