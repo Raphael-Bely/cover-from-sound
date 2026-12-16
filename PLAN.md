@@ -206,7 +206,8 @@ Chaque fichier de vecteurs vient **avec ses identifiants**, dans le même ordre 
 | Fichier | Écrit par | Format | Lu par |
 |---|---|---|---|
 | `data/features/clip_covers.npz` | `src/features/extract_clip.py` | `ids` (N,), `embeds` (N, 1024) float32 **bruts, non normalisés**, `sha1` (N,). Un seul fichier pour toutes les pochettes, **sans découpage** : le split vient de `singles.parquet` ou de `data/ids/`. Lecture : `load()` → `{album_id: vecteur}` | traducteur (cibles), `generate.py --clip_npz` (test oracle), `fake_preds.py` |
-| `data/features/{encodeur}/{split}.npy` + `{split}_ids.txt` | `extract_mert.py`, `extract_clap.py`… | un tableau par ensemble, une ligne par identifiant | traducteur (entrées) |
+| `data/features/{mert330,mert95}/{album_id}.npz` + `info.json` | `src/features/extract_mert.py` | un fichier par morceau, float16 : `excerpts` (K, 6, couches, dim), K extraits de 30 s = 6 fenêtres de 5 s, moyennes temporelles par couche, **l'extrait 0 est centré** (val/test), les autres servent d'augmentation ; `track` (couches, dim), moyenne sur le morceau entier ; `starts_s`, `duration_s`. **Sans découpage** : `load(dossier, data/ids/{split}.txt)` empile les vecteurs d'un ensemble | traducteur (entrées) |
+| `data/features/{clap,librosa,genre}/…` | `extract_clap.py`… | à aligner sur le format MERT | traducteur (entrées) |
 | **`outputs/{exp}/{split}.npy` + `{split}_ids.txt`** | **traducteur** (`train.py`), `fake_preds.py` | (N, 1024) float32, vecteurs CLIP **prédits, à la même échelle que `embeds`** (non normalisés), identifiants = `album_id` | `generate.py --exp_dir`, `eval/` |
 | `outputs/{exp}/images/{album_id}_s{graine}.png` + `generation.json` | `generate.py` | une image par vecteur et par graine ; réglages et images signalées NSFW | `eval/`, slides |
 
@@ -308,7 +309,7 @@ cover-from-sound/
 │   ├── genre_map.csv        # tags Jamendo → macro-genres
 │   ├── singles.parquet      # table de référence (3.8)
 │   ├── ids/                 # train.txt, val.txt, test.txt, human_eval.txt
-│   └── features/            # clip_covers.npz + {mert330,mert95,clap,librosa,genre}/{split}.npy + {split}_ids.txt
+│   └── features/            # clip_covers.npz + {mert330,mert95,…}/{album_id}.npz
 ├── src/
 │   ├── dataset/
 │   │   ├── 01_filter_singles.py # JamendoMaxCaps → liste de singles
@@ -318,7 +319,7 @@ cover-from-sound/
 │   │   ├── 05_split.py          # split par artiste stratifié par genre + vérifications
 │   │   └── 06_segments.py       # choix des extraits de 30 s, rééchantillonnage
 │   ├── features/
-│   │   ├── extract_mert.py      # 330M et 95M, par fenêtre + morceau entier
+│   │   ├── extract_mert.py      # 330M et 95M : 3 extraits de 30 s (6 × 5 s) + morceau entier, un .npz par album
 │   │   ├── extract_clap.py
 │   │   ├── extract_librosa.py
 │   │   └── extract_clip.py      # pochettes → clip_covers.npz (encodeur d'IP-Adapter, float32)
