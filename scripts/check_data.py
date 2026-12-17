@@ -131,6 +131,9 @@ if clean_path.exists():
         show("⚠️  téléchargés mais pas encore examinés", len(not_cleaned), len(both))
         problems.append((f"{len(not_cleaned)} titres pas passés par le nettoyage",
                          "python src/dataset/05_cover_duplicates.py && python src/dataset/06_clean_covers.py"))
+        # Pas encore triés : on les compte quand même pour CLIP et MERT, qu'il faudra calculer.
+        kept = kept | not_cleaned
+        print(f"  (vecteurs ci-dessous comptés sur gardés + pas encore examinés = {len(kept):,})")
 else:
     print("  covers_clean.parquet absent : on prend tous les titres téléchargés")
     problems.append(("nettoyage pas fait", "python src/dataset/05_cover_duplicates.py && python src/dataset/06_clean_covers.py"))
