@@ -5,7 +5,7 @@
 #     shared/data/{audio,covers,metadata,features,reports}   données (une seule copie)
 #     shared/outputs/                                        images générées, vecteurs prédits
 #     rbely/cover-from-sound/      clone de rbely      data/audio -> shared/data/audio, ...
-#     tabeille/cover-from-sound/   clone de tabeille   (data/ids et data/genre_map.csv restent dans git)
+#     tabeille001/cover-from-sound/ clone de tabeille001   (data/ids et data/genre_map.csv restent dans git)
 #     vblais/cover-from-sound/     clone de vblais
 #
 # Les scripts utilisent des chemins relatifs (data/..., outputs/...) : aucun code à changer,
@@ -16,7 +16,7 @@
 #
 # Étapes, dans l'ordre :
 #   bash scripts/setup_shared.sh check   # tout le monde peut lancer : état, propriétaires, processus en cours
-#   bash scripts/setup_shared.sh grant   # CHAQUE personne qui a créé des fichiers (au moins rbely et tabeille)
+#   bash scripts/setup_shared.sh grant   # CHAQUE personne qui a créé des fichiers (au moins rbely et tabeille001)
 #   bash scripts/setup_shared.sh move    # une seule personne, quand plus rien ne tourne
 #   bash scripts/setup_shared.sh clone   # chaque personne, pour créer son propre clone
 set -euo pipefail
@@ -24,8 +24,10 @@ set -euo pipefail
 ROOT=${ROOT:-/data1/ia_musique_rbely_tabeille_vblais}
 OLD=$ROOT/cover-from-sound          # le clone commun actuel
 SHARED=$ROOT/shared
-read -ra MEMBERS <<< "${MEMBERS:-rbely tabeille vblais}"
+read -ra MEMBERS <<< "${MEMBERS:-rbely tabeille001 vblais}"
 ACL=$(printf 'u:%s:rwX,' "${MEMBERS[@]}"); ACL=${ACL%,}
+# setfacl n'est pas installé sur DeepEIRB : on utilise la copie extraite du paquet Ubuntu, voir « check »
+export PATH="$ROOT/tools/acl/usr/bin:$PATH"
 DEFAULT_ACL=$(printf 'd:u:%s:rwX,' "${MEMBERS[@]}"); DEFAULT_ACL=${DEFAULT_ACL%,}
 BUSY='04_download|extract_clip|extract_mert|0[5-7]_|generate\.py|oracle_test'
 
@@ -44,7 +46,8 @@ grant_mine() {
 case "${1:-}" in
 check)
     echo "== Moi : $(id)"
-    command -v setfacl >/dev/null || die "setfacl introuvable : demander l'installation d'acl, ou passer par un groupe unix commun"
+    command -v setfacl >/dev/null || die "setfacl introuvable. Le récupérer sans être root :
+  mkdir -p $ROOT/tools && cd $ROOT/tools && apt-get download acl && dpkg -x acl_*.deb acl"
     t=$(mktemp -p "$ROOT"); setfacl -m "u:$USER:rw" "$t" && echo "== ACL : OK sur /data1"; rm -f "$t"
     echo "== Place occupée"
     du -sh "$OLD"/data/* "$OLD"/outputs 2>/dev/null || true
@@ -56,7 +59,7 @@ check)
     r=$(running); [ -n "$r" ] && echo "$r" || echo "aucun"
     ;;
 grant)
-    command -v setfacl >/dev/null || die "setfacl introuvable"
+    command -v setfacl >/dev/null || die "setfacl introuvable : lancer d'abord « check »"
     for d in "$OLD/data" "$OLD/outputs" "$SHARED" "$ROOT/hf_cache"; do
         echo "Droits pour ${MEMBERS[*]} sur mes fichiers de $d"
         grant_mine "$d"
