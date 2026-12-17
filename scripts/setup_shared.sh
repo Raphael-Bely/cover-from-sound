@@ -5,13 +5,15 @@
 #     shared/data/{audio,covers,metadata,features,reports}   données (une seule copie)
 #     shared/outputs/                                        images générées, vecteurs prédits
 #     rbely/cover-from-sound/      clone de rbely      data/audio -> shared/data/audio, ...
-#     tabeille001/cover-from-sound/ clone de tabeille001   (data/ids et data/genre_map.csv restent dans git)
-#     vblais/cover-from-sound/     clone de vblais
+#     rbely/hf_cache/              cache Hugging Face de rbely (HF_HOME)
+#     tabeille001/...              idem pour tabeille001   (data/ids et data/genre_map.csv restent dans git)
+#     vblais/...                   idem pour vblais
+#     .venv_musique/  tools/       venv commun, setfacl
 #
 # Les scripts utilisent des chemins relatifs (data/..., outputs/...) : aucun code à changer,
 # les liens symboliques suffisent. Les droits passent par des ACL : chaque fichier créé dans
 # shared/ est lisible et modifiable par les trois, quel que soit son créateur.
-# Les caches Hugging Face restent personnels (HF_HOME=.../hf_cache_$USER) : les verrous
+# Les caches Hugging Face restent personnels (HF_HOME=.../$USER/hf_cache) : les verrous
 # d'un cache partagé posent des problèmes de droits.
 #
 # Étapes, dans l'ordre :
@@ -94,9 +96,11 @@ $r"
     ;;
 clone)
     [ -d "$SHARED/data" ] || die "lancer d'abord « move »"
+    ssh -T git@github.com 2>&1 | grep -q "successfully authenticated" \
+        || [ -n "${REPO_URL:-}" ] || die "pas d'accès SSH à GitHub : ajouter une clé (voir ssh -T git@github.com)"
     me=$ROOT/$USER/cover-from-sound
     [ -e "$me" ] && die "$me existe déjà"
-    url=$(git -C "$OLD" remote get-url origin)
+    url=${REPO_URL:-git@github.com:Raphael-Bely/cover-from-sound.git}
     mkdir -p "$ROOT/$USER"
     git clone "$url" "$me"
     git -C "$me" config core.fileMode false
@@ -107,7 +111,7 @@ clone)
     echo "Clone prêt : $me"
     ls -l "$me/data"
     echo "À ajouter dans ~/.bashrc :"
-    echo "  export HF_HOME=$ROOT/hf_cache_$USER"
+    echo "  export HF_HOME=$ROOT/$USER/hf_cache"
     echo "  alias musique='cd $me && source $ROOT/.venv_musique/bin/activate'"
     ;;
 *)
