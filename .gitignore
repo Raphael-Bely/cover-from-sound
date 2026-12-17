@@ -5,8 +5,8 @@ data/*
 !data/genre_map.csv
 
 # Sorties lourdes (vecteurs prédits, images générées) et journaux
-outputs/
-logs/
+outputs
+logs
 
 # Secrets
 .env
